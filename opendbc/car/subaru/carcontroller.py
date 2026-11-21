@@ -18,6 +18,8 @@ MAX_STEER_RATE_FRAMES = 7  # tx control frames needed before torque can be cut
 PLANNER_ANGLE_LP_TAU = ([5., 10., 20.], [0.15, 0.05, 0.03])  # m/s -> tau (s); 0.15 calms low speed, 0.03 floor rounds off modeld's 20 Hz steps
 LKAS_MAX_LEAD = 15.  # deg; command never runs further than this from a stalled wheel (EPS faults when driven far past it)
 LKAS_LEAD_PER_RATE = 0.15  # s; extra lead allowed while the wheel is moving, so normal tracking is never capped
+LKAS_BEYOND_LIMIT = 5.  # deg; wheel this far past the lateral-accel angle we may command: we can't follow it, so suspend
+LIMIT_SPEED_MARGIN = 0.5  # m/s; limiter runs below measured speed (panda allows 1.0) so a shrinking max angle never outruns the jerk window
 LKAS_MAX_CMD_ANGLE = 430.  # deg; never command beyond this
 LKAS_SUSPEND_ANGLE = 450.  # deg; drop LKAS_Request while the wheel is beyond this (EPS follows to 450 with no faults)
 
@@ -70,7 +72,8 @@ class LkasAngleStateMachine:
     # suspend LKAS (held 25 frames ~0.5s) on edge of (ACC or lat) → off, or MADS-only extreme angle — EPS faults on re-arm otherwise
     edge_off = (self.enabled_last or self.latActive_last) and not CC.latActive
     angle_abs = abs(CS.out.steeringAngleDeg)
-    if angle_abs > LKAS_SUSPEND_ANGLE or (not CC.enabled and (edge_off or angle_abs > 190)):
+    beyond_limit = self.engaged and angle_abs > self.max_angle + LKAS_BEYOND_LIMIT
+    if angle_abs > LKAS_SUSPEND_ANGLE or beyond_limit or (not CC.enabled and (edge_off or angle_abs > 190)):
       self.suspended = True
       self.below_release_count = 0
     self.enabled_last = CC.enabled
@@ -141,7 +144,8 @@ class CarController(CarControllerBase, SnGCarController):
 
   def handle_angle_lateral(self, CC, CS):
     planner_angle, active = self.angle_sm.update(CC, CS)
-    self.apply_angle_last = apply_steer_angle_limits_vm(planner_angle, self.apply_angle_last, CS.out.vEgoRaw,
+    limit_speed = max(CS.out.vEgoRaw - LIMIT_SPEED_MARGIN, 1.)
+    self.apply_angle_last = apply_steer_angle_limits_vm(planner_angle, self.apply_angle_last, limit_speed,
                                                        CS.out.steeringAngleDeg, active, self.p, self.VM)
     return subarucan.create_steering_control_angle(self.packer, self.apply_angle_last, active)
 
