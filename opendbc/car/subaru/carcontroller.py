@@ -20,8 +20,7 @@ LKAS_MAX_LEAD = 15.  # deg; command never runs further than this from a stalled 
 LKAS_LEAD_PER_RATE = 0.15  # s; extra lead allowed while the wheel is moving, so normal tracking is never capped
 LKAS_BEYOND_LIMIT = 5.  # deg; wheel this far past the lateral-accel angle we may command: we can't follow it, so suspend
 LIMIT_SPEED_MARGIN = 0.5  # m/s; limiter runs below measured speed (panda allows 1.0) so a shrinking max angle never outruns the jerk window
-LKAS_MAX_CMD_ANGLE = 430.  # deg; never command beyond this
-LKAS_SUSPEND_ANGLE = 450.  # deg; drop LKAS_Request while the wheel is beyond this (EPS follows to 450 with no faults)
+LKAS_MAX_CMD_ANGLE = 180.  # deg; this EPS never drives the wheel past ~187 on its own, commanding beyond it stalls and faults
 
 
 def get_safety_CP():
@@ -73,7 +72,7 @@ class LkasAngleStateMachine:
     edge_off = (self.enabled_last or self.latActive_last) and not CC.latActive
     angle_abs = abs(CS.out.steeringAngleDeg)
     beyond_limit = self.engaged and angle_abs > self.max_angle + LKAS_BEYOND_LIMIT
-    if angle_abs > LKAS_SUSPEND_ANGLE or beyond_limit or (not CC.enabled and (edge_off or angle_abs > 190)):
+    if beyond_limit or (not CC.enabled and (edge_off or angle_abs > 190)):
       self.suspended = True
       self.below_release_count = 0
     self.enabled_last = CC.enabled
