@@ -15,9 +15,10 @@ MAX_STEER_RATE = 25  # deg/s
 MAX_STEER_RATE_FRAMES = 7  # tx control frames needed before torque can be cut
 
 # LPF in pipeline (MPC -> LPF -> panda rate limit); ticks every 10 ms, CAN sends every 20 ms
-PLANNER_ANGLE_LP_TAU = ([5., 10., 20.], [0.15, 0.05, 0.03])  # m/s -> tau (s); 0.15 calms low speed, 0.03 floor rounds off modeld's 20 Hz steps
+# m/s -> tau (s); below 4 m/s ~0.6 m of travel (planner swings grow as speed drops), 0.03 floor rounds off modeld's 20 Hz steps
+PLANNER_ANGLE_LP_TAU = ([1., 2., 3., 4., 5., 10., 20.], [0.6, 0.3, 0.2, 0.15, 0.15, 0.05, 0.03])
 LKAS_MAX_LEAD = 15.  # deg; command never runs further than this from a stalled wheel (EPS faults when driven far past it)
-LKAS_LEAD_PER_RATE = 0.15  # s; extra lead allowed while the wheel is moving, so normal tracking is never capped
+LKAS_LEAD_PER_RATE = 0.15  # s; extra lead while the wheel moves on its own, so tracking isn't capped; none while the driver holds it
 LKAS_BEYOND_LIMIT = 5.  # deg; wheel this far past the lateral-accel angle we may command: we can't follow it, so suspend
 LIMIT_SPEED_MARGIN = 0.5  # m/s; limiter runs below measured speed (panda allows 1.0) so a shrinking max angle never outruns the jerk window
 LKAS_MAX_CMD_ANGLE = 180.  # deg; this EPS never drives the wheel past ~187 on its own, commanding beyond it stalls and faults
@@ -53,7 +54,7 @@ class LkasAngleStateMachine:
       self.planner_angle_lpf.update_alpha(float(np.interp(CS.out.vEgo, *PLANNER_ANGLE_LP_TAU)))
       self.planner_angle_lpf.update(max(-self.max_angle, min(self.max_angle, CC.actuators.steeringAngleDeg)))
       angle = CS.out.steeringAngleDeg
-      lead = LKAS_MAX_LEAD + LKAS_LEAD_PER_RATE * abs(CS.out.steeringRateDeg)
+      lead = LKAS_MAX_LEAD + (0. if CS.out.steeringPressed else LKAS_LEAD_PER_RATE * abs(CS.out.steeringRateDeg))
       lead_capped = max(angle - lead, min(angle + lead, self.planner_angle_lpf.x))
       self.planner_angle_lpf.x = max(-self.max_angle, min(self.max_angle, lead_capped))
     else:
