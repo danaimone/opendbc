@@ -146,12 +146,27 @@ class TestSubaruStartupSafety(unittest.TestCase):
       self.assertFalse(self.safety.safety_tx_hook(msg))
 
   def test_time_window(self):
-    for time in (9_999_999, 120_000_001):
+    for time in (9_999_999, 121_000_001):
       self.setUp()
+      self.receive(1_000_000)
       self.receive(time - 100_000)
       self.receive(time)
       for address in (0x6BB, 0x390):
         self.assertFalse(self.safety.safety_tx_hook(self.packet(address)))
+
+  def test_window_starts_at_first_running_engine(self):
+    engine_start = 600_000_000
+    for request_time, allowed in ((engine_start + 100_000, True), (engine_start + 120_000_000, True), (engine_start + 120_000_001, False)):
+      self.setUp()
+      self.data[0x40][2:4] = (0).to_bytes(2, 'little')
+      self.receive(1_000_000)
+      self.receive(engine_start - 100_000)
+      self.data[0x40][2:4] = (800).to_bytes(2, 'little')
+      self.receive(engine_start)
+      self.receive(request_time - 50_000)
+      self.receive(request_time)
+      for address in (0x6BB, 0x390):
+        self.assertEqual(self.safety.safety_tx_hook(self.packet(address)), allowed, request_time)
 
   def test_missing_inputs(self):
     for missing in self.ADDRESSES:
@@ -193,7 +208,7 @@ class TestSubaruStartupSafety(unittest.TestCase):
 
   def test_timeout_remains_latched_after_timer_wrap(self):
     self.ready()
-    self.receive(121_000_000)
+    self.receive(131_000_000)
     self.receive(10_000_000)
     for request in (0x6BB, 0x390):
       self.assertFalse(self.safety.safety_tx_hook(self.packet(request)))

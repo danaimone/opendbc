@@ -12,6 +12,8 @@ static bool subaru_startup_done[2];
 static bool subaru_startup_enabled = false;
 static bool subaru_startup_aborted = false;
 static uint32_t subaru_startup_start = 0U;
+static bool subaru_startup_engine_seen = false;
+static uint32_t subaru_startup_engine_start = 0U;
 static unsigned int subaru_startup_avh_count = 0U;
 static uint32_t subaru_startup_avh_sent = 0U;
 static uint32_t subaru_startup_avh_template_ts = 0U;
@@ -20,6 +22,8 @@ static void subaru_startup_init(bool enabled) {
   subaru_startup_enabled = enabled;
   subaru_startup_aborted = false;
   subaru_startup_start = microsecond_timer_get();
+  subaru_startup_engine_seen = false;
+  subaru_startup_engine_start = 0U;
   subaru_startup_avh_count = 0U;
   subaru_startup_avh_sent = 0U;
   subaru_startup_avh_template_ts = 0U;
@@ -37,7 +41,15 @@ static void subaru_startup_init(bool enabled) {
 
 static void subaru_startup_rx(const CANPacket_t *msg) {
   if (subaru_startup_enabled && (msg->bus == 1U) && (GET_LEN(msg) == 8U)) {
-    if (safety_get_ts_elapsed(microsecond_timer_get(), subaru_startup_start) > 120000000U) {
+    const uint32_t now = microsecond_timer_get();
+    if ((msg->addr == 0x40U) && !subaru_startup_engine_seen) {
+      const unsigned int rpm = ((unsigned int)msg->data[2] | ((unsigned int)msg->data[3] << 8U)) & 0x1FFFU;
+      if (rpm >= 400U) {
+        subaru_startup_engine_seen = true;
+        subaru_startup_engine_start = now;
+      }
+    }
+    if (subaru_startup_engine_seen && (safety_get_ts_elapsed(now, subaru_startup_engine_start) > 120000000U)) {
       subaru_startup_aborted = true;
     }
     for (int i = 0; i < 7; i++) {
@@ -48,7 +60,7 @@ static void subaru_startup_rx(const CANPacket_t *msg) {
         if (!subaru_startup_seen[i] || (new_counter != old_counter)) {
           subaru_startup_sequential[i] = subaru_startup_seen[i] && (new_counter == ((old_counter + 1U) & 0xFU));
           subaru_startup_seen[i] = true;
-          subaru_startup_ts[i] = microsecond_timer_get();
+          subaru_startup_ts[i] = now;
           for (int j = 0; j < 8; j++) {
             subaru_startup_data[i][j] = msg->data[j];
           }
@@ -71,7 +83,8 @@ static bool subaru_startup_tx(const CANPacket_t *msg) {
   const uint32_t elapsed = safety_get_ts_elapsed(now, subaru_startup_start);
   const bool avh_second = (index == 0) && (subaru_startup_avh_count == 1U);
   bool allowed = subaru_startup_enabled && !subaru_startup_aborted && !subaru_startup_done[index] &&
-                 (msg->bus == 1U) && (GET_LEN(msg) == 8U) && (elapsed >= 10000000U) && (elapsed <= 120000000U);
+                 (msg->bus == 1U) && (GET_LEN(msg) == 8U) && (elapsed >= 10000000U) &&
+                 subaru_startup_engine_seen && (safety_get_ts_elapsed(now, subaru_startup_engine_start) <= 120000000U);
   allowed &= !safety_rx_checks_invalid;
   // A rejected RX frame does not invoke our RX hook. Consult the generic RX
   // status too, so a subsequent corrupt frame cannot leave a usable template.
