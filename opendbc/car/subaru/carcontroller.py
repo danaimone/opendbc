@@ -53,7 +53,7 @@ class CarController(CarControllerBase, SnGCarController):
   def update_angle_steering(self, CC, CS):
     # filter at the control loop rate, including frames without a steering message
     self.driver_torque_lpf.update(abs(CS.out.steeringTorque))
-    if CC.latActive:
+    if CC.latActive and self.lat_active_last:
       self.angle_filter.update_alpha(float(np.interp(CS.out.vEgo, [5.0, 10.0, 20.0], [0.3, 0.1, 0.0])))
       self.angle_filter.update(CC.actuators.steeringAngleDeg)
       lead = float(np.interp(self.driver_torque_lpf.x, *LKAS_DRIVER_TORQUE_LEAD))
@@ -62,7 +62,7 @@ class CarController(CarControllerBase, SnGCarController):
       self.angle_filter.x = float(np.clip(self.angle_filter.x, CS.out.steeringAngleDeg - lead, CS.out.steeringAngleDeg + lead))
       self.angle_filter.x = float(np.clip(self.angle_filter.x, -LKAS_MAX_CMD_ANGLE, LKAS_MAX_CMD_ANGLE))
     else:
-      self.angle_filter.x = CC.actuators.steeringAngleDeg
+      self.angle_filter.x = CS.out.steeringAngleDeg
 
     if (self.frame % self.p.STEER_STEP) != 0:
       return []
