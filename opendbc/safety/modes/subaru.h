@@ -72,9 +72,11 @@
   {.msg = {{MSG_SUBARU_ES_Status,       es_brake_bus,    8, 20U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   \
   {.msg = {{MSG_SUBARU_ES_DashStatus,   SUBARU_CAM_BUS,  8, 10U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   \
 
+  {.msg = {{MSG_SUBARU_ES_LKAS_State,   SUBARU_CAM_BUS,  8, 10U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   \
 static bool subaru_gen2 = false;
 static bool subaru_lkas_angle = false;
 // subaru_longitudinal removed with the long TX paths: long is disabled in sunnypilot ("subaru: disable alpha long for now")
+static bool subaru_lkas_hud_active_prev = false;
 
 static uint32_t subaru_get_checksum(const CANPacket_t *msg) {
   return (uint8_t)msg->data[0];
@@ -111,12 +113,16 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
     update_sample(&angle_meas, angle_meas_new);
   }
 
-  // LKAS_ANGLE tracks op's MADS engage via heartbeat (the stock LKAS HUD desyncs from MADS after an ACC cycle so it can't proxy the button); torque cars keep HUD-based detection
-  if (subaru_lkas_angle) {
-    mads_button_press = heartbeat_engaged_mads ? MADS_BUTTON_PRESSED : MADS_BUTTON_NOT_PRESSED;
-  } else if ((msg->addr == MSG_SUBARU_ES_LKAS_State) && (msg->bus == SUBARU_CAM_BUS)) {
+  if ((msg->addr == MSG_SUBARU_ES_LKAS_State) && (msg->bus == SUBARU_CAM_BUS)) {
     int lkas_hud = (msg->data[2] & 0x0CU) >> 2U;
-    mads_button_press = ((lkas_hud >= 1) && (lkas_hud <= 3)) ? MADS_BUTTON_PRESSED : MADS_BUTTON_NOT_PRESSED;
+    bool lkas_hud_active = (lkas_hud >= 1) && (lkas_hud <= 3);
+    // The LKAS button is hardwired to EyeSight; a press is only visible as a change of the stock
+    // LKAS dash state, and the shell toggles MADS on every such change. Pulse one PRESSED frame per
+    // boundary crossing so each press yields a rising edge. A sticky PRESSED level gives no edge
+    // after the first arm: the shell then engages with lateral TX still blocked, and the EPS,
+    // starved of ES_LKAS_ANGLE (the camera's copy is relay-blocked), latches a permanent fault.
+    mads_button_press = (lkas_hud_active != subaru_lkas_hud_active_prev) ? MADS_BUTTON_PRESSED : MADS_BUTTON_NOT_PRESSED;
+    subaru_lkas_hud_active_prev = lkas_hud_active;
   }
 
   // ACC engagement: torque cars use CruiseControl; LKAS_ANGLE uses ES_Status (engaged, matches carstate) + ES_DashStatus (main).
@@ -310,6 +316,7 @@ static safety_config subaru_init(uint16_t param) {
 const safety_hooks subaru_hooks = {
   .init = subaru_init,
   .rx = subaru_rx_hook,
+  subaru_lkas_hud_active_prev = false;
   .tx = subaru_tx_hook,
   .get_counter = subaru_get_counter,
   .get_checksum = subaru_get_checksum,
