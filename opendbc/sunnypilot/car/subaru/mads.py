@@ -14,35 +14,56 @@ from opendbc.can.parser import CANParser
 
 ButtonType = structs.CarState.ButtonEvent.Type
 
+LKAS_DASH_STATE_ACTIVE_MIN = 1
+LKAS_DASH_STATE_ACTIVE_MAX = 3
+LKAS_DASH_STATE_DEBOUNCE_FRAMES = 3  # debounce stock LKAS transitions (e.g. flicker between 0/4 during 2->1)
+
+# Each LKAS button press also flips the stock LKA, so a stray tap used to leave stock and MADS in opposite phase.
+# Toggle MADS only on a double tap: two dash-state edges within the window. A double tap also returns stock LKA
+# to where it started. Panda safety still allows lateral on every edge, so this only makes the shell stricter.
+LKAS_DOUBLE_TAP_WINDOW_FRAMES = 150  # 1.5 s at 100 Hz
+
 
 class MadsCarState(MadsCarStateBase):
   def __init__(self, CP: structs.CarParams, CP_SP: structs.CarParamsSP):
     super().__init__(CP, CP_SP)
+    self._lkas_button_debounce = 0   # frames the raw value has differed from stable
+    self._lkas_button_stable = 0     # last debounce-accepted LKAS_Dash_State value
+    self._lkas_tap_frames = -1       # frames since an unmatched first tap, -1 when none is pending
 
   @staticmethod
-  def create_lkas_button_events(cur_btn: int, prev_btn: int,
-                                buttons_dict: dict[int, structs.CarState.ButtonEvent.Type]) -> list[structs.CarState.ButtonEvent]:
-    events: list[structs.CarState.ButtonEvent] = []
-
-    if cur_btn == prev_btn:
-      return events
-
-    state_changes = [
-      {"pressed": prev_btn != cur_btn and cur_btn != 2 and not (prev_btn == 2 and cur_btn == 1)},
-      {"pressed": prev_btn != cur_btn and cur_btn == 2 and cur_btn != 1},
-    ]
-
-    for change in state_changes:
-      if change["pressed"]:
-        events.append(structs.CarState.ButtonEvent(pressed=change["pressed"],
-                                                   type=buttons_dict.get(cur_btn, ButtonType.unknown)))
-    return events
+  def create_lkas_button_events(cur_btn: int, prev_btn: int) -> list[structs.CarState.ButtonEvent]:
+    # single lkas event on entering/leaving the active range
+    cur_active = LKAS_DASH_STATE_ACTIVE_MIN <= cur_btn <= LKAS_DASH_STATE_ACTIVE_MAX
+    prev_active = LKAS_DASH_STATE_ACTIVE_MIN <= prev_btn <= LKAS_DASH_STATE_ACTIVE_MAX
+    if cur_active == prev_active:
+      return []
+    return [structs.CarState.ButtonEvent(pressed=True, type=ButtonType.lkas)]
 
   def update_mads(self, ret: structs.CarState, can_parsers: dict[StrEnum, CANParser]) -> None:
     cp_cam = can_parsers[Bus.cam]
 
     self.prev_lkas_button = self.lkas_button
     if not self.CP.flags & SubaruFlags.PREGLOBAL:
-      self.lkas_button = int(cp_cam.vl["ES_LKAS_State"]["LKAS_Dash_State"])
+      raw_btn = int(cp_cam.vl["ES_LKAS_State"]["LKAS_Dash_State"])
 
-    ret.buttonEvents = self.create_lkas_button_events(self.lkas_button, self.prev_lkas_button, {1: ButtonType.lkas})
+      self._lkas_button_debounce = self._lkas_button_debounce + 1 if raw_btn != self._lkas_button_stable else 0
+      if self._lkas_button_debounce >= LKAS_DASH_STATE_DEBOUNCE_FRAMES:
+        self._lkas_button_stable = raw_btn
+        self._lkas_button_debounce = 0
+      self.lkas_button = self._lkas_button_stable
+
+    ret.buttonEvents = self.filter_double_tap(self.create_lkas_button_events(self.lkas_button, self.prev_lkas_button))
+
+  def filter_double_tap(self, events: list[structs.CarState.ButtonEvent]) -> list[structs.CarState.ButtonEvent]:
+    if self._lkas_tap_frames >= 0:
+      self._lkas_tap_frames += 1
+      if self._lkas_tap_frames > LKAS_DOUBLE_TAP_WINDOW_FRAMES:
+        self._lkas_tap_frames = -1
+    if not events:
+      return events
+    if self._lkas_tap_frames >= 0:
+      self._lkas_tap_frames = -1
+      return events
+    self._lkas_tap_frames = 0
+    return []
