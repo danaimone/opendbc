@@ -578,6 +578,7 @@ FW_VERSIONS = {
     ],
     (Ecu.fwdCamera, 0x787, None): [
       b'\t!\x08\x046\x05!\x08\x01/',
+      b'\x1a!\x08\x00C\x00\x00\x00\x00\x00',
       b'\x1a!\x08\x00C\x0e!\x08\x018',
     ],
     (Ecu.engine, 0x7a2, None): [
