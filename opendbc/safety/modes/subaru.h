@@ -89,9 +89,10 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
 
   if (msg_matches(msg, MSG_SUBARU_ES_LKAS_State, SUBARU_CAM_BUS)) {
     int lkas_hud = (msg->data[2] & 0x0CU) >> 2U;
-    if (lkas_hud >= 1) {
-      safety.mads_button_press = MADS_BUTTON_PRESSED;
-    }
+    bool lkas_hud_active = lkas_hud >= 1;
+    // the LKAS button is wired to EyeSight, so a press is only visible as a change of the stock LKAS dash state
+    safety.mads_button_press = (lkas_hud_active != safety.subaru_lkas_hud_active_prev) ? MADS_BUTTON_PRESSED : MADS_BUTTON_NOT_PRESSED;
+    safety.subaru_lkas_hud_active_prev = lkas_hud_active;
   }
 
   // Steering angle measurement for LKAS_ANGLE cars

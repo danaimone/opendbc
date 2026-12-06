@@ -87,11 +87,28 @@ class TestSubaruSafetyBase(common.CarSafetyTest):
       with self.subTest("enable_mads", mads_enabled=enable_mads):
         for mads_button_press in range(4):
           with self.subTest("mads_button_press", button_state=mads_button_press):
+            self._rx(self._lkas_button_msg(False, 0))
+            self._rx(self._lkas_button_msg(False, 0))
             self.safety.set_mads_params(enable_mads, False, False)
 
             self._rx(self._lkas_button_msg(False, mads_button_press))
             self.assertEqual(enable_mads and mads_button_press in range(1, 4),
                              self.safety.get_controls_allowed_lateral())
+
+  def test_mads_button_edge_available_after_reengage(self):
+    self.safety.set_mads_params(True, False, False)
+
+    self._rx(self._lkas_button_msg(False, 0))
+    self._rx(self._lkas_button_msg(False, 2))
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+
+    self.safety.set_controls_allowed_lateral(False)
+
+    self._rx(self._lkas_button_msg(False, 2))
+    self.assertFalse(self.safety.get_controls_allowed_lateral())
+
+    self._rx(self._lkas_button_msg(False, 0))
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
 class TestSubaruStockLongitudinalSafetyBase(TestSubaruSafetyBase):
   def _cancel_msg(self, cancel, cruise_throttle=0):
     values = {"Cruise_Cancel": cancel, "Cruise_Throttle": cruise_throttle}
