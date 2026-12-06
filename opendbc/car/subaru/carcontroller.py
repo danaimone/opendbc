@@ -15,6 +15,9 @@ from opendbc.sunnypilot.car.subaru.stop_and_go import SnGCarController
 MAX_STEER_RATE = 25  # deg/s
 MAX_STEER_RATE_FRAMES = 7  # tx control frames needed before torque can be cut
 
+LKAS_MAX_CMD_ANGLE = 180.  # deg; the Outback EPS never drives the wheel past ~187 on its own, commanding beyond it stalls and faults
+LKAS_BEYOND_LIMIT = 5.  # deg; the wheel can pass the max command angle by this much before steering lets go
+
 
 def get_safety_CP():
   # match safety: Crosstrek 2024+ steer ratio (13.0), the lowest of the angle LKAS cars
@@ -48,6 +51,7 @@ class CarController(CarControllerBase, SnGCarController):
     if CC.latActive:
       self.angle_filter.update_alpha(float(np.interp(CS.out.vEgo, [5.0, 10.0, 20.0], [0.3, 0.1, 0.0])))
       self.angle_filter.update(CC.actuators.steeringAngleDeg)
+      self.angle_filter.x = float(np.clip(self.angle_filter.x, -LKAS_MAX_CMD_ANGLE, LKAS_MAX_CMD_ANGLE))
     else:
       self.angle_filter.x = CC.actuators.steeringAngleDeg
 
@@ -56,7 +60,8 @@ class CarController(CarControllerBase, SnGCarController):
 
     # engaging while the driver steers can start beyond the lateral accel limit, panda blocks those frames
     # and the EPS faults on the missing message. wait for the driver to release the wheel
-    lat_active = CC.latActive and (self.lat_active_last or not CS.out.steeringPressed)
+    max_wheel_angle = LKAS_MAX_CMD_ANGLE + (LKAS_BEYOND_LIMIT if self.lat_active_last else 0.)
+    lat_active = CC.latActive and abs(CS.out.steeringAngleDeg) < max_wheel_angle and (self.lat_active_last or not CS.out.steeringPressed)
     self.lat_active_last = lat_active
 
     apply_angle = apply_steer_angle_limits_vm(self.angle_filter.x, self.apply_angle_last, CS.out.vEgo,
