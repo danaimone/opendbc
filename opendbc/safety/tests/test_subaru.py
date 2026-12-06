@@ -10,6 +10,7 @@ from opendbc.sunnypilot.car.subaru.values_ext import SubaruSafetyFlagsSP
 from opendbc.car.structs import CarParams
 from opendbc.car.vehicle_model import VehicleModel
 import opendbc.safety.tests.common as common
+from opendbc.safety.tests.libsafety import libsafety_py
 from functools import partial
 class SubaruMsg(enum.IntEnum):
   Brake_Status      = 0x13c
@@ -217,6 +218,24 @@ class TestSubaruGen2AngleStockLongitudinalSafety(TestSubaruStockLongitudinalSafe
   def _acc_state_msg(self, enabled):
     values = {"Cruise_On": enabled}
     return self.packer.make_can_msg_safety("ES_DashStatus", SUBARU_CAM_BUS, values)
+
+
+class TestSubaruGen2StartupPreferencesSafety(TestSubaruGen2AngleStockLongitudinalSafety):
+  SAFETY_PARAM = SubaruSafetyFlags.GEN2 | SubaruSafetyFlags.LKAS_ANGLE | SubaruSafetyFlags.STARTUP_PREFERENCES
+  TX_MSGS = lkas_tx_msgs(SUBARU_ALT_BUS, SubaruMsg.ES_LKAS_ANGLE) + [[0x6BB, SUBARU_ALT_BUS], [0x390, SUBARU_ALT_BUS]]
+  STARTUP_RX_ADDRS = (0x6BB, 0x390, 0x32B, 0x174, 0x40, 0x48)
+
+  def _rx_check_builders(self):
+    # the startup RX checks keep whole factory frames, which test_subaru_startup.py covers
+    cfg = self.safety.safety_a.setup.current_safety_config
+    msgs = [(i, cfg.rx_checks[i].msg[0]) for i in range(cfg.rx_checks_len)]
+    return [(i, m, partial(self._rx_check_msg, m.addr, m.bus)) for i, m in msgs
+            if not (m.bus == SUBARU_ALT_BUS and m.addr in self.STARTUP_RX_ADDRS)]
+
+  def _ignore_frequency_check_msgs(self):
+    avh_addr = 0x6BB
+    checksum = (avh_addr & 0xFF) + (avh_addr >> 8)
+    return [libsafety_py.make_CANPacket(avh_addr, SUBARU_ALT_BUS, bytes([checksum, 0, 0, 0, 0, 0, 0, 0]))]
 
 
 if __name__ == "__main__":

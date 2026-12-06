@@ -496,6 +496,7 @@ void safety_heartbeat_check(void) {
 }
 
 int set_safety_hooks(uint16_t mode, uint16_t param) {
+  safety_ts = microsecond_timer_get();
   current_copy = &safety_b;
   (void)set_hooks_copy(mode, param);
   current_copy = &safety_a;

@@ -73,7 +73,7 @@
 
 #define MAX_ADDR_CHECK_MSGS 3U
 // max number of RX checks in a safety config; their dynamic state is shared by all safety modes
-#define MAX_RX_CHECKS 12U
+#define MAX_RX_CHECKS 14U
 #define MAX_SAMPLE_VALS 6
 // used to represent floating point vehicle speed in a sample_t
 #define VEHICLE_SPEED_FACTOR 1000.0f
@@ -194,6 +194,23 @@ typedef struct {
   const bool ignore_quality_flag : 1; // true if quality flag check is skipped
   const bool ignore_frequency_check : 1; // true if the 10Hz minimum is skipped, lag threshold scales with frequency
 } CanMsgCheck;
+
+#define SUBARU_STARTUP_MSGS 7
+
+typedef struct {
+  uint8_t data[SUBARU_STARTUP_MSGS][8];  // last factory frame of each message
+  uint32_t ts[SUBARU_STARTUP_MSGS];
+  bool seen[SUBARU_STARTUP_MSGS];
+  bool sequential[SUBARU_STARTUP_MSGS];
+  bool done[2];
+  bool aborted;
+  bool engine_seen;
+  uint32_t start;
+  uint32_t engine_start;
+  uint32_t avh_count;
+  uint32_t avh_sent;
+  uint32_t avh_template_ts;
+} SubaruStartupState;
 
 // dynamic state of an RX check, reset on safety mode init
 typedef struct {
@@ -340,6 +357,7 @@ typedef struct {
   uint32_t hyundai_acc_main_on_mismatches;
 
   bool subaru_lkas_hud_active_prev;
+  SubaruStartupState subaru_startup;
 
   bool tesla_stock_aeb;
   // Only rising edges while controls are not allowed are considered for these systems:
@@ -429,6 +447,7 @@ typedef struct {
   bool hyundai_ccnc;
 
   bool subaru_stop_and_go;
+  bool subaru_startup_preferences;
 
   bool tesla_fsd_14;
   uint8_t tesla_mads_screen_button_fingers;  // touch points for a MADS button press, 0 = disabled

@@ -4,6 +4,12 @@
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/subaru_common.h"
 
+#define SUBARU_MAIN_BUS 0U
+#define SUBARU_ALT_BUS  1U
+#define SUBARU_CAM_BUS  2U
+
+#include "opendbc/safety/modes/subaru_startup.h"
+
 #define SUBARU_STEERING_LIMITS_GENERATOR(steer_max, rate_up, rate_down)               \
   {                                                                                   \
     .max_torque = (steer_max),                                                        \
@@ -37,10 +43,6 @@
 #define MSG_SUBARU_ES_LKAS_State         0x322U
 #define MSG_SUBARU_ES_Infotainment       0x323U
 
-#define SUBARU_MAIN_BUS 0U
-#define SUBARU_ALT_BUS  1U
-#define SUBARU_CAM_BUS  2U
-
 #define SUBARU_BASE_TX_MSGS(alt_bus, lkas_msg) \
   {(lkas_msg),                   SUBARU_MAIN_BUS, 8, .check_relay = true},  \
   {MSG_SUBARU_ES_DashStatus,     SUBARU_MAIN_BUS, 8, .check_relay = true},  \
@@ -61,6 +63,11 @@
   {.msg = {{MSG_SUBARU_Brake_Status,    (alt_bus),       8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
   {.msg = {{(cruise_msg),               (alt_bus),       8, 20U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
   {.msg = {{MSG_SUBARU_ES_LKAS_State,   SUBARU_CAM_BUS,  8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
+
+#define SUBARU_LKAS_ANGLE_GEN2_RX_CHECKS                                                                                                       \
+  SUBARU_COMMON_RX_CHECKS(SUBARU_ALT_BUS, MSG_SUBARU_ES_Status)                                                                              \
+  {.msg = {{MSG_SUBARU_Steering_2,      SUBARU_MAIN_BUS, 8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
+  {.msg = {{MSG_SUBARU_ES_DashStatus,   SUBARU_CAM_BUS,  8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
 
 static uint32_t subaru_get_checksum(const CANPacket_t *msg) {
   return (uint8_t)msg->data[0];
@@ -136,6 +143,8 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
   if (msg_matches(msg, MSG_SUBARU_Throttle, SUBARU_MAIN_BUS)) {
     safety.gas_pressed = msg->data[4] != 0U;
   }
+
+  subaru_startup_rx(msg);
 }
 
 static bool subaru_tx_hook(const CANPacket_t *msg) {
@@ -154,6 +163,10 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
 
   bool tx = true;
   bool violation = false;
+
+  if ((msg->addr == SUBARU_STARTUP_AVH_ADDR) || (msg->addr == SUBARU_STARTUP_START_STOP_ADDR)) {
+    violation = !subaru_startup_tx(msg);
+  }
 
   // angle steer cmd checks
   if (msg->addr == MSG_SUBARU_ES_LKAS_ANGLE) {
@@ -227,6 +240,13 @@ static safety_config subaru_init(uint16_t param) {
     SUBARU_COMMON_TX_MSGS(SUBARU_ALT_BUS)
   };
 
+  static const CanMsg SUBARU_STARTUP_TX_MSGS[] = {
+    SUBARU_BASE_TX_MSGS(SUBARU_ALT_BUS, MSG_SUBARU_ES_LKAS_ANGLE)
+    SUBARU_COMMON_TX_MSGS(SUBARU_ALT_BUS)
+    {SUBARU_STARTUP_AVH_ADDR,        SUBARU_ALT_BUS, 8, .check_relay = false},
+    {SUBARU_STARTUP_START_STOP_ADDR, SUBARU_ALT_BUS, 8, .check_relay = false},
+  };
+
   const uint16_t SUBARU_PARAM_GEN2 = 1;
 
   safety_setup.subaru_gen2 = GET_FLAG(param, SUBARU_PARAM_GEN2);
@@ -241,12 +261,32 @@ static safety_config subaru_init(uint16_t param) {
   // TODO: re-enable once more work is done on the limits
   // revert this in the PR that re-enables Subaru longitudinal: https://github.com/commaai/opendbc/pull/3689
 
+  safety_setup.subaru_startup_preferences = false;
+#ifdef ALLOW_DEBUG
+  const uint16_t SUBARU_PARAM_LONG = 2;
+  const uint16_t SUBARU_PARAM_STARTUP_PREFERENCES = 16;
+  safety_setup.subaru_startup_preferences = GET_FLAG(param, SUBARU_PARAM_STARTUP_PREFERENCES) && safety_setup.subaru_lkas_angle &&
+                                            !GET_FLAG(param, SUBARU_PARAM_LONG);
+#endif
+  safety.subaru_startup.start = safety_ts;
+
   safety_config ret;
-  if (safety_setup.subaru_lkas_angle) {
+  if (safety_setup.subaru_startup_preferences) {
+    static const RxCheck subaru_startup_rx_checks[] = {
+      SUBARU_LKAS_ANGLE_GEN2_RX_CHECKS
+      // Factory AVH runs at 1 Hz. The startup gate independently enforces 1.5 s
+      // freshness, plus a 30 ms template age for the actual request.
+      {.msg = {{SUBARU_STARTUP_AVH_ADDR,        SUBARU_ALT_BUS, 8, 1U,   .max_counter = 15U, .ignore_quality_flag = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},
+      {.msg = {{SUBARU_STARTUP_START_STOP_ADDR, SUBARU_ALT_BUS, 8, 10U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+      {.msg = {{0x32BU,                         SUBARU_ALT_BUS, 8, 10U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+      {.msg = {{0x174U,                         SUBARU_ALT_BUS, 8, 50U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+      {.msg = {{SUBARU_STARTUP_ENGINE_ADDR,     SUBARU_ALT_BUS, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+      {.msg = {{0x48U,                          SUBARU_ALT_BUS, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    };
+    ret = BUILD_SAFETY_CFG(subaru_startup_rx_checks, SUBARU_STARTUP_TX_MSGS);
+  } else if (safety_setup.subaru_lkas_angle) {
     static const RxCheck subaru_lkas_angle_gen2_rx_checks[] = {
-      SUBARU_COMMON_RX_CHECKS(SUBARU_ALT_BUS, MSG_SUBARU_ES_Status)
-      {.msg = {{MSG_SUBARU_Steering_2, SUBARU_MAIN_BUS, 8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-      {.msg = {{MSG_SUBARU_ES_DashStatus, SUBARU_CAM_BUS, 8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+      SUBARU_LKAS_ANGLE_GEN2_RX_CHECKS
     };
     ret = BUILD_SAFETY_CFG(subaru_lkas_angle_gen2_rx_checks, SUBARU_LKAS_ANGLE_GEN2_TX_MSGS);
   } else if (safety_setup.subaru_gen2) {
