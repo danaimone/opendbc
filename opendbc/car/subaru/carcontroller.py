@@ -18,6 +18,7 @@ MAX_STEER_RATE_FRAMES = 7  # tx control frames needed before torque can be cut
 # m/s -> tau (s); below 4 m/s ~0.6 m of travel (planner swings grow as speed drops), 0.03 floor rounds off modeld's 20 Hz steps
 PLANNER_ANGLE_LP_TAU = ([1., 2., 3., 4., 5., 10., 20.], [0.6, 0.3, 0.2, 0.15, 0.15, 0.05, 0.03])
 LKAS_MAX_LEAD = 15.  # deg; command never runs further than this from a stalled wheel (EPS faults when driven far past it)
+LKAS_DRIVER_TORQUE_LEAD = ([80., 160.], [LKAS_MAX_LEAD, 3.])  # driver torque -> deg; the harder the driver pushes, the closer the command stays to the wheel
 LKAS_LEAD_PER_RATE = 0.15  # s; extra lead while the wheel moves on its own, so tracking isn't capped; none while the driver holds it
 LKAS_BEYOND_LIMIT = 5.  # deg; wheel this far past the lateral-accel angle we may command: we can't follow it, so suspend
 LIMIT_SPEED_MARGIN = 0.5  # m/s; limiter runs below measured speed (panda allows 1.0) so a shrinking max angle never outruns the jerk window
@@ -46,15 +47,19 @@ class LkasAngleStateMachine:
     self.enabled_last = False
     self.latActive_last = False
     self.planner_angle_lpf = FirstOrderFilter(0.0, PLANNER_ANGLE_LP_TAU[1][0], DT_CTRL)
+    self.driver_torque_lpf = FirstOrderFilter(0.0, 0.1, DT_CTRL)
 
   def step_filter(self, CC, CS, max_angle):
     # advance LPF at 100 Hz (independent of STEER_STEP); cap target to the safety lateral-accel angle; update_alpha() takes tau
     self.max_angle = min(max_angle, LKAS_MAX_CMD_ANGLE)
+    self.driver_torque_lpf.update(abs(CS.out.steeringTorque))
     if self.engaged:
       self.planner_angle_lpf.update_alpha(float(np.interp(CS.out.vEgo, *PLANNER_ANGLE_LP_TAU)))
       self.planner_angle_lpf.update(max(-self.max_angle, min(self.max_angle, CC.actuators.steeringAngleDeg)))
       angle = CS.out.steeringAngleDeg
-      lead = LKAS_MAX_LEAD + (0. if CS.out.steeringPressed else LKAS_LEAD_PER_RATE * abs(CS.out.steeringRateDeg))
+      lead = float(np.interp(self.driver_torque_lpf.x, *LKAS_DRIVER_TORQUE_LEAD))
+      if not CS.out.steeringPressed:
+        lead += LKAS_LEAD_PER_RATE * abs(CS.out.steeringRateDeg)
       lead_capped = max(angle - lead, min(angle + lead, self.planner_angle_lpf.x))
       self.planner_angle_lpf.x = max(-self.max_angle, min(self.max_angle, lead_capped))
     else:
