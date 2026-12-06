@@ -2,6 +2,7 @@
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/subaru_common.h"
+#include "opendbc/safety/modes/subaru_startup.h"
 
 #define SUBARU_STEERING_LIMITS_GENERATOR(steer_max, rate_up, rate_down)               \
   {                                                                                   \
@@ -71,12 +72,12 @@
   {.msg = {{MSG_SUBARU_Brake_Status,    alt_main_bus,    8, 50U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   \
   {.msg = {{MSG_SUBARU_ES_Status,       es_brake_bus,    8, 20U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   \
   {.msg = {{MSG_SUBARU_ES_DashStatus,   SUBARU_CAM_BUS,  8, 10U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   \
-
   {.msg = {{MSG_SUBARU_ES_LKAS_State,   SUBARU_CAM_BUS,  8, 10U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   \
+
 static bool subaru_gen2 = false;
 static bool subaru_lkas_angle = false;
-// subaru_longitudinal removed with the long TX paths: long is disabled in sunnypilot ("subaru: disable alpha long for now")
 static bool subaru_lkas_hud_active_prev = false;
+// subaru_longitudinal removed with the long TX paths: long is disabled in sunnypilot ("subaru: disable alpha long for now")
 
 static uint32_t subaru_get_checksum(const CANPacket_t *msg) {
   return (uint8_t)msg->data[0];
@@ -162,6 +163,7 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
   if ((msg->addr == MSG_SUBARU_Throttle) && (msg->bus == SUBARU_MAIN_BUS)) {
     gas_pressed = msg->data[4] != 0U;
   }
+  subaru_startup_rx(msg);
 }
 
 static bool subaru_tx_hook(const CANPacket_t *msg) {
@@ -195,6 +197,10 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
 
   bool tx = true;
   bool violation = false;
+
+  if ((msg->addr == 0x6BBU) || (msg->addr == 0x390U)) {
+    violation |= !subaru_startup_tx(msg);
+  }
 
   // steer cmd checks
   if (msg->addr == MSG_SUBARU_ES_LKAS) {
@@ -269,6 +275,13 @@ static safety_config subaru_init(uint16_t param) {
   // Subaru longitudinal is disabled in sunnypilot (see: "subaru: disable alpha long for now"); long TX msg
   // arrays that depend on undefined SUBARU_*_LONG_* macros are omitted until long support is restored.
 
+  static const CanMsg SUBARU_STARTUP_TX_MSGS[] = {
+    SUBARU_BASE_TX_MSGS(SUBARU_ALT_BUS, MSG_SUBARU_ES_LKAS_ANGLE)
+    SUBARU_COMMON_TX_MSGS(SUBARU_ALT_BUS)
+    {0x6BBU, SUBARU_ALT_BUS, 8, .check_relay = false},
+    {0x390U, SUBARU_ALT_BUS, 8, .check_relay = false},
+  };
+
   static RxCheck subaru_rx_checks[] = {
     SUBARU_COMMON_RX_CHECKS(SUBARU_MAIN_BUS)
   };
@@ -285,16 +298,34 @@ static safety_config subaru_init(uint16_t param) {
     SUBARU_LKAS_ANGLE_RX_CHECKS(SUBARU_ALT_BUS, SUBARU_ALT_BUS)
   };
 
+  static RxCheck subaru_startup_rx_checks[] = {
+    SUBARU_LKAS_ANGLE_RX_CHECKS(SUBARU_ALT_BUS, SUBARU_ALT_BUS)
+    // Factory AVH runs at 1 Hz. The startup gate independently enforces 1.5 s
+    // freshness, plus a 30 ms template age for the actual request.
+    {.msg = {{0x6BBU, SUBARU_ALT_BUS, 8, 1U, .max_counter = 15U, .ignore_quality_flag = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},
+    {.msg = {{0x390U, SUBARU_ALT_BUS, 8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x32BU, SUBARU_ALT_BUS, 8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x174U, SUBARU_ALT_BUS, 8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x40U, SUBARU_ALT_BUS, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x48U, SUBARU_ALT_BUS, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+  };
+
   const uint16_t SUBARU_PARAM_GEN2 = 1;
   const uint16_t SUBARU_PARAM_LKAS_ANGLE = 8;
 
   subaru_gen2 = GET_FLAG(param, SUBARU_PARAM_GEN2);
   subaru_lkas_angle = GET_FLAG(param, SUBARU_PARAM_LKAS_ANGLE);
 
+  subaru_lkas_hud_active_prev = false;
   subaru_common_init();
 
-  // TODO: re-enable once more work is done on the limits
-  // revert this in the PR that re-enables Subaru longitudinal: https://github.com/commaai/opendbc/pull/3689
+  // Longitudinal remains disabled upstream. Reject startup preferences if the
+  // caller asks for the unsupported longitudinal flag as well.
+  bool startup_preferences = false;
+#ifdef ALLOW_DEBUG
+  startup_preferences = GET_FLAG(param, 16U) && subaru_gen2 && subaru_lkas_angle && !GET_FLAG(param, 2U);
+#endif
+  subaru_startup_init(startup_preferences);
 
   safety_config ret;
   // subaru_longitudinal is currently ignored: long is disabled in sunnypilot ("subaru: disable alpha long for now")
@@ -310,13 +341,15 @@ static safety_config subaru_init(uint16_t param) {
     ret = subaru_stop_and_go ? BUILD_SAFETY_CFG(subaru_rx_checks, subaru_stop_and_go_tx_msgs) :
                                BUILD_SAFETY_CFG(subaru_rx_checks, SUBARU_TX_MSGS);
   }
+  if (startup_preferences) {
+    ret = BUILD_SAFETY_CFG(subaru_startup_rx_checks, SUBARU_STARTUP_TX_MSGS);
+  }
   return ret;
 }
 
 const safety_hooks subaru_hooks = {
   .init = subaru_init,
   .rx = subaru_rx_hook,
-  subaru_lkas_hud_active_prev = false;
   .tx = subaru_tx_hook,
   .get_counter = subaru_get_counter,
   .get_checksum = subaru_get_checksum,

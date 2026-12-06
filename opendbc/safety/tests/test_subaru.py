@@ -261,5 +261,22 @@ class TestSubaruGen2AngleStockLongitudinalSafety(TestSubaruStockLongitudinalSafe
   FLAGS = SubaruSafetyFlags.GEN2 | SubaruSafetyFlags.LKAS_ANGLE
 
 
+class TestSubaruGen2StartupPreferencesSafety(TestSubaruGen2AngleStockLongitudinalSafety):
+  FLAGS = SubaruSafetyFlags.GEN2 | SubaruSafetyFlags.LKAS_ANGLE | SubaruSafetyFlags.STARTUP_PREFERENCES
+  TX_MSGS = lkas_tx_msgs(SUBARU_ALT_BUS, SubaruMsg.ES_LKAS_ANGLE) + [[0x6BB, SUBARU_ALT_BUS], [0x390, SUBARU_ALT_BUS]]
+
+
+class TestSubaruLongitudinalDisabled(unittest.TestCase):
+  def test_longitudinal_flag_cannot_enable_transmissions(self):
+    safety = libsafety_py.libsafety
+    for flags in (2, 3, 10, 11, 27):
+      safety.set_safety_hooks(CarParams.SafetyModel.subaru, flags)
+      safety.init_tests()
+      safety.set_controls_allowed(True)
+      for address in (0x220, 0x222, 0x787):
+        for bus in range(3):
+          self.assertFalse(safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, bytes(8))))
+
+
 if __name__ == "__main__":
   unittest.main()
