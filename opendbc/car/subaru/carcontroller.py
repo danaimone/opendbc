@@ -2,7 +2,7 @@ import numpy as np
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, make_tester_present_msg
 from opendbc.car.common.filter_simple import FirstOrderFilter
-from opendbc.car.lateral import apply_driver_steer_torque_limits, apply_steer_angle_limits_vm, common_fault_avoidance
+from opendbc.car.lateral import apply_driver_steer_torque_limits, apply_steer_angle_limits_vm, common_fault_avoidance, get_max_angle_vm
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.subaru import subarucan
 from opendbc.car.subaru.values import CAR, DBC, GLOBAL_ES_ADDR, CanBus, CarControllerParams, SubaruFlags
@@ -69,7 +69,8 @@ class CarController(CarControllerBase, SnGCarController):
 
     # engaging while the driver steers can start beyond the lateral accel limit, panda blocks those frames
     # and the EPS faults on the missing message. wait for the driver to release the wheel
-    max_wheel_angle = LKAS_MAX_CMD_ANGLE + (LKAS_BEYOND_LIMIT if self.lat_active_last else 0.)
+    max_cmd_angle = min(LKAS_MAX_CMD_ANGLE, get_max_angle_vm(max(CS.out.vEgoRaw, 1.), self.VM, self.p))
+    max_wheel_angle = max_cmd_angle + (LKAS_BEYOND_LIMIT if self.lat_active_last else 0.)
     lat_active = CC.latActive and abs(CS.out.steeringAngleDeg) < max_wheel_angle and (self.lat_active_last or not CS.out.steeringPressed)
     self.lat_active_last = lat_active
 
