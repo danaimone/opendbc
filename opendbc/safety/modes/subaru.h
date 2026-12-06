@@ -106,6 +106,9 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
     bool cruise_engaged = GET_BIT(msg, 29U);
     pcm_cruise_check(cruise_engaged);
   }
+  if (safety_setup.subaru_lkas_angle && msg_matches(msg, MSG_SUBARU_ES_DashStatus, SUBARU_CAM_BUS)) {
+    safety.acc_main_on = GET_BIT(msg, 49U);
+  }
   if (!safety_setup.subaru_lkas_angle && msg_matches(msg, MSG_SUBARU_CruiseControl, alt_main_bus)) {
     bool cruise_engaged = GET_BIT(msg, 41U);
     pcm_cruise_check(cruise_engaged);
@@ -242,6 +245,7 @@ static safety_config subaru_init(uint16_t param) {
     static const RxCheck subaru_lkas_angle_gen2_rx_checks[] = {
       SUBARU_COMMON_RX_CHECKS(SUBARU_ALT_BUS, MSG_SUBARU_ES_Status)
       {.msg = {{MSG_SUBARU_Steering_2, SUBARU_MAIN_BUS, 8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+      {.msg = {{MSG_SUBARU_ES_DashStatus, SUBARU_CAM_BUS, 8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     };
     ret = BUILD_SAFETY_CFG(subaru_lkas_angle_gen2_rx_checks, SUBARU_LKAS_ANGLE_GEN2_TX_MSGS);
   } else if (safety_setup.subaru_gen2) {

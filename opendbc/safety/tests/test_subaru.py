@@ -197,6 +197,10 @@ class TestSubaruGen2AngleStockLongitudinalSafety(TestSubaruStockLongitudinalSafe
                                                SubaruMsg.ES_Infotainment)}
   FWD_BLACKLISTED_ADDRS = fwd_blacklisted_addr(SubaruMsg.ES_LKAS_ANGLE)
 
+  def _acc_state_msg(self, enabled):
+    values = {"Cruise_On": enabled}
+    return self.packer.make_can_msg_safety("ES_DashStatus", SUBARU_CAM_BUS, values)
+
 
 if __name__ == "__main__":
   unittest.main()

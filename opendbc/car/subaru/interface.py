@@ -18,7 +18,8 @@ class CarInterface(CarInterfaceBase):
     # - replacement for ES_Distance so we can cancel the cruise control
     # - to find the Cruise_Activated bit from the car
     # - proper panda safety setup (use the correct cruise_activated bit, throttle from Throttle_Hybrid, etc)
-    ret.dashcamOnly = bool(ret.flags & (SubaruFlags.PREGLOBAL | SubaruFlags.LKAS_ANGLE | SubaruFlags.HYBRID))
+    gen1_angle = bool(ret.flags & SubaruFlags.LKAS_ANGLE) and not (ret.flags & SubaruFlags.GLOBAL_GEN2)
+    ret.dashcamOnly = bool(ret.flags & (SubaruFlags.PREGLOBAL | SubaruFlags.HYBRID)) or gen1_angle
     ret.autoResumeSng = False
 
     # Detect infotainment message sent from the camera
@@ -107,7 +108,8 @@ class CarInterface(CarInterfaceBase):
   @staticmethod
   def _get_params_sp(stock_cp: structs.CarParams, ret: structs.CarParamsSP, candidate, fingerprint: dict[int, dict[int, int]],
                      car_fw: list[structs.CarParams.CarFw], alpha_long: bool, is_release_sp: bool, docs: bool) -> structs.CarParamsSP:
-    stock_cp.dashcamOnly = bool(stock_cp.flags & (SubaruFlags.LKAS_ANGLE | SubaruFlags.HYBRID))
+    gen1_angle = bool(stock_cp.flags & SubaruFlags.LKAS_ANGLE) and not (stock_cp.flags & SubaruFlags.GLOBAL_GEN2)
+    stock_cp.dashcamOnly = bool(stock_cp.flags & SubaruFlags.HYBRID) or gen1_angle
 
     if not stock_cp.flags & (SubaruFlags.GLOBAL_GEN2 | SubaruFlags.HYBRID):
       stock_cp.autoResumeSng = True

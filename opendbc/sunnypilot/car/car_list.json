@@ -3244,6 +3244,16 @@
     ],
     "package": "All"
   },
+  "Subaru Ascent 2023": {
+    "platform": "SUBARU_ASCENT_2023",
+    "make": "Subaru",
+    "brand": "subaru",
+    "model": "Ascent",
+    "year": [
+      "2023"
+    ],
+    "package": "All"
+  },
   "Subaru Crosstrek 2018-19": {
     "platform": "SUBARU_IMPREZA",
     "make": "Subaru",
@@ -3372,6 +3382,16 @@
       "2020",
       "2021",
       "2022"
+    ],
+    "package": "All"
+  },
+  "Subaru Outback 2023": {
+    "platform": "SUBARU_OUTBACK_2023",
+    "make": "Subaru",
+    "brand": "subaru",
+    "model": "Outback",
+    "year": [
+      "2023"
     ],
     "package": "All"
   },
