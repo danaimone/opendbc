@@ -16,7 +16,8 @@ MAX_STEER_RATE = 25  # deg/s
 MAX_STEER_RATE_FRAMES = 7  # tx control frames needed before torque can be cut
 
 LKAS_MAX_LEAD = 15.  # deg; the command never runs further than this from a wheel the driver holds still
-LKAS_DRIVER_TORQUE_LEAD = ([80., 160.], [LKAS_MAX_LEAD, 3.])  # driver torque -> deg; the harder the driver pushes, the closer the command stays to the wheel
+LKAS_DRIVER_TORQUE_LEAD = ([40., 100.], [LKAS_MAX_LEAD, 2.])  # driver torque -> deg; the harder the driver pushes, the closer the command stays to the wheel
+LKAS_LEAD_RECOVERY_RATE = 6.  # deg/s; how fast the command may pull away from the wheel again after the driver lets go
 LKAS_LEAD_PER_RATE = 0.15  # s; extra lead while the wheel moves on its own, so tracking isn't capped; none while the driver holds it
 LKAS_MAX_CMD_ANGLE = 180.  # deg; the Outback EPS never drives the wheel past ~187 on its own, commanding beyond it stalls and faults
 LKAS_BEYOND_LIMIT = 5.  # deg; the wheel can pass the max command angle by this much before steering lets go
@@ -49,16 +50,18 @@ class CarController(CarControllerBase, SnGCarController):
       self.VM = VehicleModel(get_safety_CP())
       self.angle_filter = FirstOrderFilter(0.0, 0.3, DT_CTRL)
       self.driver_torque_lpf = FirstOrderFilter(0.0, 0.1, DT_CTRL)
+      self.driver_lead = LKAS_MAX_LEAD
 
   def update_angle_steering(self, CC, CS):
     # filter at the control loop rate, including frames without a steering message
     self.driver_torque_lpf.update(abs(CS.out.steeringTorque))
+    self.driver_lead = min(float(np.interp(self.driver_torque_lpf.x, *LKAS_DRIVER_TORQUE_LEAD)), self.driver_lead + LKAS_LEAD_RECOVERY_RATE * DT_CTRL)
     if CC.latActive and self.lat_active_last:
       self.angle_filter.update_alpha(float(np.interp(CS.out.vEgo, [5.0, 10.0, 20.0], [0.3, 0.1, 0.0])))
       self.angle_filter.update(CC.actuators.steeringAngleDeg)
-      lead = float(np.interp(self.driver_torque_lpf.x, *LKAS_DRIVER_TORQUE_LEAD))
+      lead = self.driver_lead
       if not CS.out.steeringPressed:
-        lead += LKAS_LEAD_PER_RATE * abs(CS.out.steeringRateDeg)
+        lead += LKAS_LEAD_PER_RATE * abs(CS.out.steeringRateDeg) * self.driver_lead / LKAS_MAX_LEAD
       self.angle_filter.x = float(np.clip(self.angle_filter.x, CS.out.steeringAngleDeg - lead, CS.out.steeringAngleDeg + lead))
       self.angle_filter.x = float(np.clip(self.angle_filter.x, -LKAS_MAX_CMD_ANGLE, LKAS_MAX_CMD_ANGLE))
     else:

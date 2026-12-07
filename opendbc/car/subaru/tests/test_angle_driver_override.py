@@ -11,6 +11,8 @@ PLAN_ANGLE = 40.
 WHEEL_ANGLE = 0.
 SPEED = 10.
 FIRM_TORQUE, FIRM_LEAD = LKAS_DRIVER_TORQUE_LEAD[0][-1], LKAS_DRIVER_TORQUE_LEAD[1][-1]
+HAND_STEERING_TORQUE = 100.
+RESTING_HANDS_TORQUE = 20.
 
 
 class TestAngleDriverOverride(unittest.TestCase):
@@ -53,6 +55,22 @@ class TestAngleDriverOverride(unittest.TestCase):
     self._hold_wheel(3., driver_torque=0)
     angle, _ = self._hold_wheel(1., driver_torque=-(FIRM_TORQUE + 50))
     self.assertAlmostEqual(angle - WHEEL_ANGLE, FIRM_LEAD, delta=0.5)
+
+  def test_hand_steering_effort_keeps_the_command_near_the_wheel(self):
+    self._hold_wheel(3., driver_torque=0)
+    angle, request = self._hold_wheel(1., driver_torque=HAND_STEERING_TORQUE)
+    self.assertTrue(request)
+    self.assertLess(angle - WHEEL_ANGLE, 3.)
+
+  def test_resting_hands_get_the_full_lead(self):
+    angle, _ = self._hold_wheel(3., driver_torque=RESTING_HANDS_TORQUE)
+    self.assertAlmostEqual(angle - WHEEL_ANGLE, LKAS_MAX_LEAD, delta=0.5)
+
+  def test_command_pulls_away_slowly_after_the_driver_lets_go(self):
+    self._hold_wheel(3., driver_torque=0)
+    self._hold_wheel(1., driver_torque=FIRM_TORQUE + 50)
+    angle, _ = self._hold_wheel(0.5, driver_torque=0)
+    self.assertLess(angle - WHEEL_ANGLE, LKAS_MAX_LEAD / 2)
 
   def test_full_lead_returns_after_the_driver_lets_go(self):
     self._hold_wheel(3., driver_torque=0)
