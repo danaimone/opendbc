@@ -82,6 +82,9 @@ def can_fingerprint(can_recv: CanRecvCallable) -> tuple[str | None, dict[int, di
   return car_fingerprint, finger
 
 
+NON_OBD_FW_SCANS = 3
+
+
 # **** for use live only ****
 def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multiplexing: ObdCallback,
                 cached_params: CarParamsT | None,
@@ -114,7 +117,11 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
         set_obd_multiplexing(False)
         time.sleep(0.1)  # allow the sendcan subscriber to connect even if the mux was already off
         vin_rx_addr, vin_rx_bus, vin = -1, -1, VIN_UNKNOWN
-        car_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand="subaru", non_obd_only=True)
+        for scan in range(NON_OBD_FW_SCANS):
+          car_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand="subaru", non_obd_only=True)
+          if len(match_fw_to_car(car_fw, vin, allow_fuzzy=False)[1]) == 1:
+            break
+          carlog.warning({"event": "non-OBD FW scan found no exact match", "scan": scan + 1, "fw_count": len(car_fw)})
       else:
         # enable OBD multiplexing for VIN query
         # NOTE: this takes ~0.1s and is relied on to allow sendcan subscriber to connect in time

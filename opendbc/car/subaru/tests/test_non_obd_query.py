@@ -24,16 +24,26 @@ class TestNonObdQuery(unittest.TestCase):
         (0x7a2, None): bytes.fromhex('0522623007')},
   }
 
-  def run_scan(self, responses, enabled=True, cached=None):
+  def run_scan(self, responses, enabled=True, cached=None, silent_scans=None):
     mux = Mock()
     queried_buses = []
+    silent_scans = silent_scans or {}
+    asked = set()
+    finished_scans = 0
 
     def make_query(send, recv, bus, addrs, *args):
+      nonlocal finished_scans
       # Verify the actual query execution, not just the filtered configuration.
       if enabled:
         self.assertTrue(all(call.args == (False,) for call in mux.call_args_list))
       queried_buses.append(bus)
-      return Mock(get_data=Mock(return_value={a: v for a, v in responses.get(bus, {}).items() if a in addrs}))
+      query = (bus, tuple(addrs), repr(args))
+      if query in asked:
+        asked.clear()
+        finished_scans += 1
+      asked.add(query)
+      return Mock(get_data=Mock(return_value={a: v for a, v in responses.get(bus, {}).items()
+                                              if a in addrs and finished_scans >= silent_scans.get((bus, a[0]), 0)}))
 
     with patch('opendbc.car.fw_versions.IsoTpParallelQuery', side_effect=make_query), \
          patch('opendbc.car.car_helpers.can_fingerprint', return_value=(None, {})), \
@@ -64,6 +74,13 @@ class TestNonObdQuery(unittest.TestCase):
         self.assertTrue(all(c.args == (False,) for c in mux.call_args_list))
         for query in (vin, present, ordered):
           query.assert_not_called()
+
+  def test_ecu_that_misses_one_scan_is_asked_again(self):
+    # Recorded on the Outback: the engine ECU ignored the whole first scan on 2 of 16 uncached starts
+    result, *_ = self.run_scan(self.OUTBACK, silent_scans={(1, 0x7a2): 1})
+    self.assertEqual(result[0], CAR.SUBARU_OUTBACK_2023)
+    self.assertEqual(result[4], CarParams.FingerprintSource.fw)
+    self.assertTrue(result[5])
 
   def test_unknown_essential_firmware_rejects_fuzzy_match(self):
     for bus, addr in ((0, 0x787), (1, 0x7a2), (1, 0x7b0)):
